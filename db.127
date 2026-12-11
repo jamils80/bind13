@@ -1,11 +1,15 @@
 $TTL    604800
-@       IN      SOA     ns1.sekolah.sch.id. root.sekolah.sch.id. (
+@       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
                               1         ; Serial
                          604800         ; Refresh
                           86400         ; Retry
                         2419200         ; Expire
                          604800 )       ; Negative Cache TTL
 ;
-@       IN      NS      ns1.sekolah.sch.id.
-1       IN      PTR     sekolah.sch.id.
-1       IN      PTR     www.sekolah.sch.id.
+@       IN      NS      srv.daffamedia.id.
+
+; Record PTR (10 = 10.7.20.10 untuk internal | Ganti 1 = 172.16.7.1 untuk eksternal)
+10      IN      PTR     srv.daffamedia.id.
+10      IN      PTR     mail.daffamedia.id.
+10      IN      PTR     webmail.daffamedia.id.
+10      IN      PTR     daffamedia.id.
