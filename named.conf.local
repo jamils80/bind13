@@ -1,9 +1,42 @@
-zone "sekolah.sch.id" {
-    type master;
-    file "/etc/bind/db.sekolah";
+// ACL Jaringan Internal (Server) & Eksternal (Publik) - Ganti 7 sesuai Nomor Peserta
+acl "jaringan-internal" {
+    127.0.0.0/8;
+    10.7.20.0/24;
 };
 
-zone "10.168.192.in-addr.arpa" {
-    type master;
-    file "/etc/bind/db.192";
+acl "jaringan-eksternal" {
+    172.16.7.0/24;
+};
+
+// VIEW INTERNAL: Mengarahkan domain ke IP lokal server (10.7.20.10)
+view "internal" {
+    match-clients { jaringan-internal; };
+    recursion yes;
+    allow-recursion { jaringan-internal; };
+
+    zone "daffamedia.id" {
+        type master;
+        file "/etc/bind/db.daffamedia.internal";
+    };
+
+    zone "20.7.10.in-addr.arpa" {
+        type master;
+        file "/etc/bind/db.10";
+    };
+};
+
+// VIEW EKSTERNAL: Mengarahkan domain ke IP publik Mikrotik (172.16.7.1) & mematikan rekursi
+view "external" {
+    match-clients { any; };
+    recursion no;
+
+    zone "daffamedia.id" {
+        type master;
+        file "/etc/bind/db.daffamedia.eksternal";
+    };
+
+    zone "7.16.172.in-addr.arpa" {
+        type master;
+        file "/etc/bind/db.172";
+    };
 };
