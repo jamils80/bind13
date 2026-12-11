@@ -1,0 +1,9 @@
+zone "sekolah.sch.id" {
+    type master;
+    file "/etc/bind/db.sekolah";
+};
+
+zone "10.168.192.in-addr.arpa" {
+    type master;
+    file "/etc/bind/db.192";
+};
