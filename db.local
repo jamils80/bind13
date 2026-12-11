@@ -1,12 +1,23 @@
 $TTL    604800
-@       IN      SOA     ns1.sekolah.sch.id. root.sekolah.sch.id. (
+@       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
                               2         ; Serial
                          604800         ; Refresh
                           86400         ; Retry
                         2419200         ; Expire
                          604800 )       ; Negative Cache TTL
 ;
-@       IN      NS      ns1.sekolah.sch.id.
-@       IN      A       192.168.10.1
-ns1     IN      A       192.168.10.1
-www     IN      A       192.168.10.1
+; Name Server & Mail Exchanger
+@       IN      NS      srv.daffamedia.id.
+@       IN      MX  10  mail.daffamedia.id.
+
+; Record A (Ganti 10.7.20.10 dengan 172.16.7.1 untuk zona eksternal)
+@       IN      A       10.7.20.10
+srv     IN      A       10.7.20.10
+mail    IN      A       10.7.20.10
+webmail IN      A       10.7.20.10
+www     IN      A       10.7.20.10
+
+; Record TXT untuk Keamanan Email (SPF, DMARC, DKIM)
+@       IN      TXT     "v=spf1 mx a ip4:10.7.20.10 ip4:172.16.7.1 -all"
+_dmarc  IN      TXT     "v=DMARC1; p=none; rua=mailto:admin@daffamedia.id"
+default._domainkey IN TXT "v=DKIM1; k=rsa; p=ISI_PUBLIC_KEY_OPENDKIM_DI_SINI"
