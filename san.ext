@@ -1,0 +1,11 @@
+authorityKeyIdentifier=keyid,issuer
+basicConstraints=CA:FALSE
+keyUsage = digitalSignature, nonRepudiation, keyEncipherment, dataEncipherment
+subjectAltName = @alt_names
+
+[alt_names]
+DNS.1 = srv.daffamedia.id
+DNS.2 = daffamedia.id
+DNS.3 = mail.daffamedia.id
+DNS.4 = webmail.daffamedia.id
+DNS.5 = ldap.daffamedia.id
