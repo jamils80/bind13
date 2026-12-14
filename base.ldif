@@ -1,0 +1,7 @@
+dn: ou=People,dc=daffamedia,dc=id
+objectClass: organizationalUnit
+ou: People
+
+dn: ou=Groups,dc=daffamedia,dc=id
+objectClass: organizationalUnit
+ou: Groups
