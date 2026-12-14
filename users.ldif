@@ -1,0 +1,21 @@
+dn: cn=karyawan,ou=Groups,dc=daffamedia,dc=id
+objectClass: posixGroup
+cn: karyawan
+gidNumber: 5000
+
+dn: uid=budi,ou=People,dc=daffamedia,dc=id
+objectClass: inetOrgPerson
+objectClass: posixAccount
+objectClass: shadowAccount
+uid: budi
+sn: Santoso
+givenName: Budi
+cn: Budi Santoso
+displayName: Budi Santoso
+uidNumber: 10001
+gidNumber: 5000
+userPassword: {SSHA}ISI_HASH_DARI_SLAPPASSWD
+gecos: Budi Santoso
+loginShell: /bin/bash
+homeDirectory: /home/budi
+mail: budi@daffamedia.id
