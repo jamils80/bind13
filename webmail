@@ -1,0 +1,20 @@
+server {
+    listen 80;
+    listen 443 ssl;
+    server_name webmail.daffamedia.id;
+
+    ssl_certificate /etc/ssl/daffamedia-ca/srv.crt;
+    ssl_certificate_key /etc/ssl/daffamedia-ca/srv.key;
+
+    root /var/lib/roundcube/public_html;
+    index index.php;
+
+    location / {
+        try_files \$uri \$uri/ /index.php?\$args;
+    }
+
+    location ~ \.php$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass unix:/run/php/php-fpm.sock;
+    }
+}
