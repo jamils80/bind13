@@ -114,3 +114,7 @@ fi
 echo "=== Status Layanan Samba ==="
 systemctl is-active smbd
 smbclient -L localhost -N || true
+
+echo "=== Uji Coba Akses Share Samba ==="
+smbclient //127.0.0.1/public -N -c "ls"
+(echo "${SMB_PASS}"; echo "ls") | smbclient //127.0.0.1/private -U "${SMB_USER}" 2>/dev/null || true
