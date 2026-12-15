@@ -158,6 +158,11 @@ systemctl restart dovecot
 
 systemctl enable opendkim postfix dovecot
 
+echo "=== Uji Coba Port Mail & DKIM ==="
+for port in 25 143 110; do
+    timeout 2 bash -c "</dev/tcp/127.0.0.1/${port}" && echo "Port ${port}: OPEN" || echo "Port ${port}: CLOSED"
+done
+opendkim-testkey -d "${DOMAIN}" -s "${SELECTOR}" -vvv || true
 echo "=== Status Layanan ==="
 systemctl is-active opendkim postfix dovecot
 
