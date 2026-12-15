@@ -12,6 +12,10 @@ if ! [[ "$X" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
+echo "Menginstal paket bind9, bind9utils, dan dnsutils..."
+apt update
+DEBIAN_FRONTEND=noninteractive apt install -y bind9 bind9utils dnsutils
+
 IP_SRV="10.${X}.20.10"
 SUBNET_LAN="10.${X}.20.0/24"
 SUBNET_CLIENT="172.16.${X}.0/24"
