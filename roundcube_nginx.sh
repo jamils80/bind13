@@ -177,3 +177,6 @@ systemctl enable nginx
 echo "=== Status Layanan ==="
 systemctl is-active mariadb nginx "${PHP_SVC}" || true
 echo "Webmail siap diakses di: https://${WEBMAIL_HOST} (atau http://${WEBMAIL_HOST})"
+
+echo "=== Uji Coba HTTP/HTTPS Roundcube ==="
+curl -k -s -L -o /dev/null -w "HTTP Status: %{http_code}\n" "https://127.0.0.1/" -H "Host: ${WEBMAIL_HOST}"
