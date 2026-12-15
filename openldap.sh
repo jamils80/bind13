@@ -84,3 +84,7 @@ ldapadd -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/users.ldi
 
 echo "Verifikasi pencarian entry user1 di LDAP..."
 ldapsearch -x -b "${BASE_DN}" "(uid=user1)" dn uid uidNumber homeDirectory
+
+echo "=== Uji Coba LDAP ==="
+ldapsearch -x -LLL -b "dc=daffamedia,dc=id" "(uid=user1)" uid homeDirectory loginShell
+getent passwd user1
