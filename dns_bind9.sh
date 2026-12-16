@@ -12,28 +12,37 @@ if ! [[ "$X" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-echo "Menginstal paket bind9, bind9utils, dan dnsutils..."
+echo "Menginstal paket bind9, bind9-utils, dan dnsutils..."
 apt update
-DEBIAN_FRONTEND=noninteractive apt install -y bind9 bind9utils dnsutils
+DEBIAN_FRONTEND=noninteractive apt install -y bind9 bind9-utils dnsutils
 
 IP_SRV="10.${X}.20.10"
+IP_PUB="172.16.${X}.1"
 SUBNET_LAN="10.${X}.20.0/24"
-SUBNET_CLIENT="172.16.${X}.0/24"
-REV_ZONE="${X}.10.in-addr.arpa"
-REV_FILE="${BIND_DIR}/db.10.${X}.20"
-FWD_FILE="${BIND_DIR}/db.daffamedia.internal"
-EXT_FILE="${BIND_DIR}/db.daffamedia.external"
+
+REV_ZONE_INT="20.${X}.10.in-addr.arpa"
+REV_ZONE_EXT="${X}.16.172.in-addr.arpa"
+
+FWD_FILE_INT="${BIND_DIR}/db.daffamedia.internal"
+FWD_FILE_EXT="${BIND_DIR}/db.daffamedia.external"
+REV_FILE_INT="${BIND_DIR}/db.10.${X}.20"
+REV_FILE_EXT="${BIND_DIR}/db.172.16.${X}"
 
 mkdir -p "${BACKUP_DIR}"
 cp -a "${BIND_DIR}"/*.conf* "${BIND_DIR}"/db.* "${BACKUP_DIR}/" 2>/dev/null || true
 echo "Backup konfigurasi lama disimpan di: ${BACKUP_DIR}"
 
-# 1. /etc/bind/named.conf.options
+# 1. Perbaiki /etc/bind/named.conf agar tidak ada zona di luar blok view
+cat <<EOF > "${BIND_DIR}/named.conf"
+include "/etc/bind/named.conf.options";
+include "/etc/bind/named.conf.local";
+EOF
+
+# 2. /etc/bind/named.conf.options (Hapus allow-recursion global agar tidak bentrok dengan view)
 cat <<EOF > "${BIND_DIR}/named.conf.options"
 acl "internal-net" {
     127.0.0.1;
     ${SUBNET_LAN};
-    ${SUBNET_CLIENT};
 };
 
 options {
@@ -43,7 +52,6 @@ options {
     listen-on-v6 { none; };
 
     allow-query { any; };
-    allow-recursion { internal-net; };
 
     forwarders {
         8.8.8.8;
@@ -54,8 +62,8 @@ options {
 };
 EOF
 
-# 2. Zona forward internal: /etc/bind/db.daffamedia.internal
-cat <<EOF > "${FWD_FILE}"
+# 3. Zona Forward Internal: /etc/bind/db.daffamedia.internal (IP Lokal 10.X.20.10)
+cat <<EOF > "${FWD_FILE_INT}"
 \$TTL    604800
 @       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
                               2         ; Serial
@@ -73,10 +81,42 @@ ns1     IN      A       ${IP_SRV}
 mail    IN      A       ${IP_SRV}
 webmail IN      A       ${IP_SRV}
 ldap    IN      A       ${IP_SRV}
+www     IN      A       ${IP_SRV}
+
+; Record TXT SPF, DMARC, DKIM
+@       IN      TXT     "v=spf1 mx a ip4:${IP_SRV} ip4:${IP_PUB} -all"
+_dmarc  IN      TXT     "v=DMARC1; p=none; rua=mailto:admin@daffamedia.id"
+default._domainkey IN TXT "v=DKIM1; k=rsa; p=ISI_PUBLIC_KEY_OPENDKIM"
 EOF
 
-# 3. Zona reverse: /etc/bind/db.10.X.20
-cat <<EOF > "${REV_FILE}"
+# 4. Zona Forward Eksternal: /etc/bind/db.daffamedia.external (IP Publik Mikrotik 172.16.X.1)
+cat <<EOF > "${FWD_FILE_EXT}"
+\$TTL    604800
+@       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
+                              2         ; Serial
+                         604800         ; Refresh
+                          86400         ; Retry
+                        2419200         ; Expire
+                         604800 )       ; Negative Cache TTL
+;
+@       IN      NS      srv.daffamedia.id.
+@       IN      A       ${IP_PUB}
+@       IN      MX 10   mail.daffamedia.id.
+
+srv     IN      A       ${IP_PUB}
+ns1     IN      A       ${IP_PUB}
+mail    IN      A       ${IP_PUB}
+webmail IN      A       ${IP_PUB}
+www     IN      A       ${IP_PUB}
+
+; Record TXT SPF, DMARC, DKIM
+@       IN      TXT     "v=spf1 mx a ip4:${IP_SRV} ip4:${IP_PUB} -all"
+_dmarc  IN      TXT     "v=DMARC1; p=none; rua=mailto:admin@daffamedia.id"
+default._domainkey IN TXT "v=DKIM1; k=rsa; p=ISI_PUBLIC_KEY_OPENDKIM"
+EOF
+
+# 5. Zona Reverse Internal: /etc/bind/db.10.X.20
+cat <<EOF > "${REV_FILE_INT}"
 \$TTL    604800
 @       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
                               2         ; Serial
@@ -87,10 +127,13 @@ cat <<EOF > "${REV_FILE}"
 ;
 @       IN      NS      srv.daffamedia.id.
 10      IN      PTR     srv.daffamedia.id.
+10      IN      PTR     mail.daffamedia.id.
+10      IN      PTR     webmail.daffamedia.id.
+10      IN      PTR     daffamedia.id.
 EOF
 
-# 4. Zona eksternal pendukung view "eksternal"
-cat <<EOF > "${EXT_FILE}"
+# 6. Zona Reverse Eksternal: /etc/bind/db.172.16.X
+cat <<EOF > "${REV_FILE_EXT}"
 \$TTL    604800
 @       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
                               2         ; Serial
@@ -100,24 +143,29 @@ cat <<EOF > "${EXT_FILE}"
                          604800 )       ; Negative Cache TTL
 ;
 @       IN      NS      srv.daffamedia.id.
-@       IN      A       ${IP_SRV}
-srv     IN      A       ${IP_SRV}
+1       IN      PTR     srv.daffamedia.id.
+1       IN      PTR     mail.daffamedia.id.
+1       IN      PTR     webmail.daffamedia.id.
+1       IN      PTR     daffamedia.id.
 EOF
 
-# 5. /etc/bind/named.conf.local (view internal & eksternal)
+# 7. /etc/bind/named.conf.local (Split DNS View Internal & Eksternal)
 cat <<EOF > "${BIND_DIR}/named.conf.local"
 view "internal" {
     match-clients { internal-net; };
     recursion yes;
+    allow-recursion { internal-net; };
+
+    include "/etc/bind/named.conf.default-zones";
 
     zone "daffamedia.id" {
         type master;
-        file "${FWD_FILE}";
+        file "${FWD_FILE_INT}";
     };
 
-    zone "20.${REV_ZONE}" {
+    zone "${REV_ZONE_INT}" {
         type master;
-        file "${REV_FILE}";
+        file "${REV_FILE_INT}";
     };
 };
 
@@ -127,17 +175,24 @@ view "eksternal" {
 
     zone "daffamedia.id" {
         type master;
-        file "${EXT_FILE}";
+        file "${FWD_FILE_EXT}";
+    };
+
+    zone "${REV_ZONE_EXT}" {
+        type master;
+        file "${REV_FILE_EXT}";
     };
 };
 EOF
 
 echo "Memvalidasi konfigurasi dan file zona..."
-named-checkconf
-named-checkzone daffamedia.id "${FWD_FILE}"
-named-checkzone "20.${REV_ZONE}" "${REV_FILE}"
-named-checkzone daffamedia.id "${EXT_FILE}"
+named-checkconf -z
+named-checkzone daffamedia.id "${FWD_FILE_INT}"
+named-checkzone daffamedia.id "${FWD_FILE_EXT}"
+named-checkzone "${REV_ZONE_INT}" "${REV_FILE_INT}"
+named-checkzone "${REV_ZONE_EXT}" "${REV_FILE_EXT}"
 
 echo "Merestart layanan bind9..."
+systemctl enable bind9
 systemctl restart bind9
 systemctl status bind9 --no-pager
