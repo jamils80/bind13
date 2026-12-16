@@ -59,3 +59,35 @@ chmod 640 /etc/ssl/daffamedia-ca/srv.key
 chown root:ssl-cert /etc/ssl/daffamedia-ca/srv.key
 
 echo "Selesai. File sertifikat tersedia di ${CA_DIR}."
+
+# ==========================================
+# VERIFIKASI OTOMATIS SERTIFIKAT & ROOT CA
+# ==========================================
+echo ""
+echo "=== Memulai Verifikasi Otomatis ==="
+
+# 1. Perbarui trust store sistem (bersihkan symlink lama yang rusak jika ada)
+update-ca-certificates --fresh
+
+# 2. Cek kecocokan Modulus Sertifikat Server & Kunci Privat
+CERT_MD5=$(openssl x509 -noout -modulus -in /etc/ssl/certs/srv.crt | openssl md5)
+KEY_MD5=$(openssl rsa -noout -modulus -in /etc/ssl/private/srv.key | openssl md5)
+
+if [ "$CERT_MD5" == "$KEY_MD5" ]; then
+    echo "[OK] Kunci privat dan sertifikat server COCOK."
+else
+    echo "[ERROR] Kunci privat dan sertifikat TIDAK COCOK!"
+    exit 1
+fi
+
+# 3. Verifikasi Rantai Kepercayaan Root CA di Sistem
+if openssl verify /etc/ssl/certs/srv.crt | grep -q "OK"; then
+    echo "[OK] Rantai kepercayaan Root CA tervalidasi oleh sistem."
+else
+    echo "[ERROR] Root CA belum dikenali sistem!"
+    exit 1
+fi
+
+# 4. Tampilkan Ringkasan Subject & SAN untuk Pengecekan Cepat
+echo "=== Detail Sertifikat ==="
+openssl x509 -in /etc/ssl/certs/srv.crt -noout -subject -issuer -ext subjectAltName
