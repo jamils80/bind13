@@ -114,3 +114,17 @@ systemctl restart nftables
 echo "=== Status Layanan & Ruleset Aktif ==="
 systemctl is-active ssh nftables
 nft list ruleset
+
+echo ""
+echo "=== Status Layanan SSH & Firewall nftables ==="
+systemctl is-active ssh nftables && systemctl is-enabled ssh nftables
+
+echo ""
+echo "=== Uji Coba Port & Aturan Firewall ==="
+# 1. Uji koneksi lokal ke port 22 (SSH)
+timeout 2 bash -c "</dev/tcp/127.0.0.1/22" && echo "Port 22 (SSH): OPEN" || echo "Port 22 (SSH): CLOSED"
+
+# 2. Verifikasi set @trusted_nets dan kebijakan default chain
+nft list set inet filter trusted_nets 2>/dev/null || nft list sets
+echo "Ringkasan aturan aktif:"
+nft -n list chain inet filter input | grep -E "policy|dport" || true
