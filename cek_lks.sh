@@ -472,24 +472,21 @@ EOF
     postconf -e "smtpd_milters = inet:localhost:8891"
     postconf -e "non_smtpd_milters = \$smtpd_milters"
 
-    cat <<EOF > /etc/dovecot/conf.d/10-mail.conf
-mail_location = maildir:~/Maildir
-namespace inbox {
-  inbox = yes
-}
-EOF
-
-    cat <<EOF > /etc/dovecot/conf.d/10-auth.conf
-disable_plaintext_auth = no
+    cat <<EOF > /etc/dovecot/conf.d/99-daffamedia.conf
+mail_driver = maildir
+mail_path = ~/Maildir
+auth_allow_cleartext = yes
 auth_mechanisms = plain login
-!include auth-system.conf.ext
-EOF
-
-    if [[ -f "${CRT_FILE}" && -f "${KEY_FILE}" ]]; then
-        cat <<EOF > /etc/dovecot/conf.d/10-ssl.conf
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
 ssl = yes
-ssl_cert = <${CRT_FILE}
-ssl_key = <${KEY_FILE}
+ssl_server_cert_file = /etc/ssl/daffamedia-ca/srv.crt
+ssl_server_key_file = /etc/ssl/daffamedia-ca/srv.key
 EOF
     fi
 
