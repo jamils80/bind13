@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# Pastikan PATH menyertakan sbin agar postconf, doveconf, dan opendkim-genkey terbaca
+export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+
 DOMAIN="daffamedia.id"
 MAIL_HOST="mail.daffamedia.id"
 SRV_HOST="srv.daffamedia.id"
@@ -8,7 +11,7 @@ SSL_DIR="/etc/ssl/daffamedia-ca"
 DKIM_DIR="/etc/opendkim/keys/${DOMAIN}"
 SELECTOR="default"
 
-echo "=== Setup Mail Server (Postfix + Dovecot + OpenDKIM) - Daffamedia ==="
+echo "=== Setup Mail Server (Postfix + Dovecot 2.4 + OpenDKIM) - Daffamedia ==="
 read -p "Masukkan nomor absen / peserta (X): " X
 
 if ! [[ "$X" =~ ^[0-9]+$ ]]; then
@@ -38,7 +41,7 @@ CA_FILE="${SSL_DIR}/ca.crt"
 
 if [[ ! -f "${CRT_FILE}" || ! -f "${KEY_FILE}" ]]; then
     echo "Peringatan: Sertifikat ${CRT_FILE} atau key ${KEY_FILE} belum ditemukan."
-    echo "Pastikan Bagian 2 (CA & Sertifikat TLS) sudah dijalankan di ${SSL_DIR}."
+    echo "Pastikan sertifikat_ca.sh sudah dijalankan di ${SSL_DIR}."
 fi
 
 echo "=== 1. Konfigurasi Postfix ==="
@@ -53,9 +56,11 @@ postconf -e "home_mailbox = Maildir/"
 postconf -e "mailbox_command ="
 postconf -e "smtpd_banner = \$myhostname ESMTP \$mail_name (Debian/GNU)"
 
+# Hapus parameter lama smtpd_use_tls agar tidak muncul warning pada Postfix 3.10
+postconf -# smtpd_use_tls 2>/dev/null || true
+
 # Konfigurasi TLS Postfix menggunakan sertifikat CA Daffamedia
 if [[ -f "${CRT_FILE}" && -f "${KEY_FILE}" ]]; then
-    postconf -e "smtpd_use_tls = yes"
     postconf -e "smtpd_tls_cert_file = ${CRT_FILE}"
     postconf -e "smtpd_tls_key_file = ${KEY_FILE}"
     postconf -e "smtpd_tls_security_level = may"
@@ -68,37 +73,59 @@ if [[ -f "${CRT_FILE}" && -f "${KEY_FILE}" ]]; then
     fi
 fi
 
+# Aktifkan SASL Auth Postfix melalui Dovecot agar client email bisa kirim email
+postconf -e "smtpd_sasl_type = dovecot"
+postconf -e "smtpd_sasl_path = private/auth"
+postconf -e "smtpd_sasl_auth_enable = yes"
+postconf -e "smtpd_recipient_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination"
+
 # Integrasi milter OpenDKIM ke Postfix
 postconf -e "milter_protocol = 6"
 postconf -e "milter_default_action = accept"
 postconf -e "smtpd_milters = inet:localhost:8891"
 postconf -e "non_smtpd_milters = \$smtpd_milters"
 
-echo "=== 2. Konfigurasi Dovecot (Maildir + IMAP/POP3) ==="
-cat <<EOF > /etc/dovecot/conf.d/10-mail.conf
-mail_location = maildir:~/Maildir
-namespace inbox {
-  inbox = yes
+echo "=== 2. Konfigurasi Dovecot 2.4 (Maildir + IMAP/POP3 + SASL) ==="
+# Gunakan file override 99-daffamedia.conf dengan sintaks Dovecot 2.4 agar tidak merusak conf.d bawaan
+cat <<EOF > /etc/dovecot/conf.d/99-daffamedia.conf
+mail_driver = maildir
+mail_path = ~/Maildir
+
+auth_allow_cleartext = yes
+auth_mechanisms = plain login
+
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
 }
 EOF
 
-cat <<EOF > /etc/dovecot/conf.d/10-auth.conf
-disable_plaintext_auth = no
-auth_mechanisms = plain login
-!include auth-system.conf.ext
-EOF
-
 if [[ -f "${CRT_FILE}" && -f "${KEY_FILE}" ]]; then
-    cat <<EOF > /etc/dovecot/conf.d/10-ssl.conf
+    cat <<EOF >> /etc/dovecot/conf.d/99-daffamedia.conf
+
 ssl = yes
-ssl_cert = <${CRT_FILE}
-ssl_key = <${KEY_FILE}
+ssl_server_cert_file = ${CRT_FILE}
+ssl_server_key_file = ${KEY_FILE}
 EOF
 fi
 
+# Kembalikan file 10-mail.conf, 10-auth.conf, dan 10-ssl.conf bawaan paket jika sebelumnya tertimpa sintaks Dovecot 2.3
+if grep -q "disable_plaintext_auth" /etc/dovecot/conf.d/10-auth.conf 2>/dev/null; then
+    apt-get -o Dpkg::Options::="--force-confmiss" install --reinstall -y dovecot-core
+    rm -f /etc/dovecot/conf.d/10-auth.conf /etc/dovecot/conf.d/10-mail.conf /etc/dovecot/conf.d/10-ssl.conf
+    DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::="--force-confnew" install --reinstall -y dovecot-core dovecot-imapd dovecot-pop3d
+fi
+
 echo "=== 3. Konfigurasi OpenDKIM ==="
-mkdir -p "${DKIM_DIR}"
-opendkim-genkey -b 2048 -d "${DOMAIN}" -D "${DKIM_DIR}" -s "${SELECTOR}" -v
+mkdir -p "${DKIM_DIR}" /run/opendkim
+chown -R opendkim:opendkim /run/opendkim
+
+if [[ ! -f "${DKIM_DIR}/${SELECTOR}.private" ]]; then
+    opendkim-genkey -b 2048 -d "${DOMAIN}" -D "${DKIM_DIR}" -s "${SELECTOR}" -v
+fi
 chown -R opendkim:opendkim /etc/opendkim
 chmod 600 "${DKIM_DIR}/${SELECTOR}.private"
 
@@ -148,16 +175,27 @@ EOF
 
 chown -R opendkim:opendkim /etc/opendkim
 
+# Masukkan otomatis Public Key DKIM ke zona DNS BIND9 jika file zona tersedia
+DKIM_PUB_KEY=$(grep -o '"p=[^"]*"' "${DKIM_DIR}/${SELECTOR}.txt" | tr -d '"' | sed 's/^p=//')
+if [[ -n "${DKIM_PUB_KEY}" ]]; then
+    for ZONE_FILE in /etc/bind/db.daffamedia.internal /etc/bind/db.daffamedia.external; do
+        if [[ -f "${ZONE_FILE}" ]]; then
+            sed -i "s|ISI_PUBLIC_KEY_OPENDKIM|${DKIM_PUB_KEY}|g" "${ZONE_FILE}"
+        fi
+    done
+    systemctl restart named 2>/dev/null || true
+fi
+
 echo "Memvalidasi konfigurasi dan merestart layanan..."
 postfix check
 doveconf -n >/dev/null
 
+systemctl enable opendkim postfix dovecot
 systemctl restart opendkim
 systemctl restart postfix
 systemctl restart dovecot
 
-systemctl enable opendkim postfix dovecot
-
+echo ""
 echo "=== Uji Coba Port Mail & DKIM ==="
 for port in 25 143 110; do
     timeout 2 bash -c "</dev/tcp/127.0.0.1/${port}" && echo "Port ${port}: OPEN" || echo "Port ${port}: CLOSED"
