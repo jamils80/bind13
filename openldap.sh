@@ -69,10 +69,14 @@ dn: cn=config
 changetype: modify
 replace: olcTLSCACertificateFile
 olcTLSCACertificateFile: ${CA_DIR}/ca.crt
--
+
+dn: cn=config
+changetype: modify
 replace: olcTLSCertificateFile
 olcTLSCertificateFile: ${CA_DIR}/srv.crt
--
+
+dn: cn=config
+changetype: modify
 replace: olcTLSCertificateKeyFile
 olcTLSCertificateKeyFile: ${CA_DIR}/srv.key
 EOF
