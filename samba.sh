@@ -1,6 +1,8 @@
 #!/bin/bash
 set -e
 
+export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+
 SMB_CONF="/etc/samba/smb.conf"
 BACKUP_DIR="/root/samba-backup-$(date +%F_%H%M%S)"
 PUBLIC_DIR="/srv/samba/public"
@@ -26,9 +28,15 @@ fi
 SUBNET_LAN="10.${X}.20."
 SUBNET_CLIENT="172.16.${X}."
 
-echo "Menginstal paket Samba..."
+echo "Menginstal paket Samba & smbclient..."
 apt update
-DEBIAN_FRONTEND=noninteractive apt install -y samba samba-common-bin
+DEBIAN_FRONTEND=noninteractive apt install -y samba samba-common-bin smbclient
+
+# Pastikan mode AD-DC nonaktif agar tidak bentrok dengan smbd standalone
+if systemctl list-unit-files | grep -q "^samba-ad-dc.service"; then
+    systemctl stop samba-ad-dc 2>/dev/null || true
+    systemctl disable samba-ad-dc 2>/dev/null || true
+fi
 
 mkdir -p "${BACKUP_DIR}"
 if [[ -f "${SMB_CONF}" ]]; then
@@ -43,9 +51,10 @@ mkdir -p "${PUBLIC_DIR}" "${PRIVATE_DIR}"
 chmod 0777 "${PUBLIC_DIR}"
 chown nobody:nogroup "${PUBLIC_DIR}"
 
-# Folder private: khusus user terotentikasi
+# Folder private: khusus user terotentikasi (gunakan grup utama user dari NSS/LDAP)
 if id "${SMB_USER}" >/dev/null 2>&1; then
-    chown -R "${SMB_USER}:${SMB_USER}" "${PRIVATE_DIR}"
+    SMB_GROUP=$(id -gn "${SMB_USER}")
+    chown -R "${SMB_USER}:${SMB_GROUP}" "${PRIVATE_DIR}"
     chmod 0770 "${PRIVATE_DIR}"
 else
     echo "Peringatan: User sistem '${SMB_USER}' belum ditemukan. Pastikan NSS/LDAP user1 aktif atau buat user lokal terlebih dahulu."
@@ -111,10 +120,12 @@ if systemctl list-unit-files | grep -q "^nmbd.service"; then
     systemctl enable nmbd || true
 fi
 
+echo ""
 echo "=== Status Layanan Samba ==="
 systemctl is-active smbd
 smbclient -L localhost -N || true
 
+echo ""
 echo "=== Uji Coba Akses Share Samba ==="
 smbclient //127.0.0.1/public -N -c "ls"
-(echo "${SMB_PASS}"; echo "ls") | smbclient //127.0.0.1/private -U "${SMB_USER}" 2>/dev/null || true
+smbclient //127.0.0.1/private -U "${SMB_USER}%${SMB_PASS}" -c "ls"
