@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# 1. Pastikan PATH menyertakan sbin agar dpkg-reconfigure, slappasswd, dan slapd terbaca
+# 1. Pastikan PATH menyertakan sbin agar slappasswd, slapd, dan dpkg-reconfigure terbaca
 export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
 
 LDIF_DIR="/root/ldif"
@@ -29,7 +29,7 @@ slapd slapd/password2 password ${ADMIN_PASS}
 slapd slapd/domain string ${DOMAIN}
 slapd shared/organization string ${ORG_NAME}
 slapd slapd/backend select MDB
-slapd slapd/purge_database boolean false
+slapd slapd/purge_database boolean true
 slapd slapd/move_old_database boolean true
 slapd slapd/allow_ldap_v2 boolean false
 slapd slapd/no_configuration boolean false
@@ -37,8 +37,24 @@ EOF
 
 DEBIAN_FRONTEND=noninteractive apt install -y slapd ldap-utils
 
-# Reconfigure agar domain & password admin dipastikan sesuai input terbaru
-DEBIAN_FRONTEND=noninteractive dpkg-reconfigure slapd || true
+# Jika slapd sudah terinstal sebelumnya, paksa baca ulang debconf agar domain & password admin sesuai
+cat <<EOF | debconf-set-selections
+slapd slapd/internal/generated_adminpw password ${ADMIN_PASS}
+slapd slapd/internal/adminpw password ${ADMIN_PASS}
+slapd slapd/password1 password ${ADMIN_PASS}
+slapd slapd/password2 password ${ADMIN_PASS}
+slapd slapd/domain string ${DOMAIN}
+slapd shared/organization string ${ORG_NAME}
+slapd slapd/backend select MDB
+slapd slapd/purge_database boolean true
+slapd slapd/move_old_database boolean true
+slapd slapd/allow_ldap_v2 boolean false
+slapd slapd/no_configuration boolean false
+EOF
+DEBIAN_FRONTEND=noninteractive dpkg-reconfigure -f noninteractive slapd
+
+# Pastikan layanan slapd menyala sebelum modifikasi
+systemctl enable --now slapd
 
 # 2. Aktifkan TLS / LDAPS jika sertifikat CA dari sertifikat_ca.sh tersedia
 if [ -f "${CA_DIR}/srv.crt" ] && [ -f "${CA_DIR}/srv.key" ] && [ -f "${CA_DIR}/ca.crt" ]; then
@@ -57,10 +73,10 @@ olcTLSCACertificateFile: ${CA_DIR}/ca.crt
 replace: olcTLSCertificateFile
 olcTLSCACertificateFile: ${CA_DIR}/srv.crt
 -
-replace: olcTLSCertificateKeyFile
-olcTLSCertificateKeyFile: ${CA_DIR}/srv.key
+replace: olcTLSCACertificateKeyFile
+olcTLSCACertificateKeyFile: ${CA_DIR}/srv.key
 EOF
-    ldapmodify -Y EXTERNAL -H ldapi:/// -f /tmp/tls.ldif || true
+    ldapmodify -Y EXTERNAL -H ldapi:/// -f /tmp/tls.ldif
     rm -f /tmp/tls.ldif
 
     sed -i 's|^SLAPD_SERVICES=.*|SLAPD_SERVICES="ldap:/// ldapi:/// ldaps:///"|' /etc/default/slapd
@@ -69,19 +85,12 @@ else
     echo "[2/5] Sertifikat di ${CA_DIR} belum ditemukan, melewati konfigurasi LDAPS."
 fi
 
-# 3. Buat LDIF Struktur OU, Group, dan User
+# 3. Buat LDIF Struktur OU, Group, dan User (tanpa mengulang dn: dc=daffamedia,dc=id)
 echo "[3/5] Membuat file LDIF untuk OU, Group, dan User (user1)..."
 USER_HASH=$(slappasswd -s "${USER_PASS}")
 
 mkdir -p "${LDIF_DIR}"
 cat <<EOF > "${LDIF_DIR}/base.ldif"
-dn: ${BASE_DN}
-objectClass: top
-objectClass: dcObject
-objectClass: organization
-o: ${ORG_NAME}
-dc: daffamedia
-
 dn: ou=Users,${BASE_DN}
 objectClass: organizationalUnit
 ou: Users
@@ -115,10 +124,9 @@ homeDirectory: /home/user1
 mail: user1@${DOMAIN}
 EOF
 
-# Gunakan opsi -c (continue) agar jika root dn sudah ada, ou=Users dan ou=Groups tetap diproses!
 echo "[4/5] Memasukkan data base.ldif dan users.ldif ke OpenLDAP..."
-ldapadd -c -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/base.ldif" || true
-ldapadd -c -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/users.ldif" || true
+ldapadd -c -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/base.ldif"
+ldapadd -c -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/users.ldif"
 
 # 4. Instal & Konfigurasi PAM/NSS agar getent passwd & login Linux berfungsi
 echo "[5/5] Menginstal dan mengonfigurasi PAM & NSS (libnss-ldapd, libpam-ldapd)..."
@@ -129,6 +137,10 @@ libnss-ldapd libnss-ldapd/nsswitch multiselect passwd, group, shadow
 EOF
 DEBIAN_FRONTEND=noninteractive apt install -y libnss-ldapd libpam-ldapd nscd
 
+# Pastikan nslcd.conf selalu memakai URI dan Base DN yang benar meskipun paket sudah terinstal sebelumnya
+sed -i "s|^uri .*|uri ldap://127.0.0.1/|" /etc/nslcd.conf
+sed -i "s|^base .*|base ${BASE_DN}|" /etc/nslcd.conf
+
 # Aktifkan pembuatan direktori /home/user1 otomatis saat pertama kali login
 pam-auth-update --enable mkhomedir --force || true
 if ! grep -q "pam_mkhomedir.so" /etc/pam.d/common-session; then
@@ -136,7 +148,7 @@ if ! grep -q "pam_mkhomedir.so" /etc/pam.d/common-session; then
 fi
 
 systemctl enable --now slapd nslcd
-systemctl restart slapd nslcd
+systemctl restart slapd nslcd nscd
 
 echo ""
 echo "=== Uji Coba LDAP & NSS ==="
