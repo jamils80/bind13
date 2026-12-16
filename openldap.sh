@@ -71,10 +71,10 @@ replace: olcTLSCACertificateFile
 olcTLSCACertificateFile: ${CA_DIR}/ca.crt
 -
 replace: olcTLSCertificateFile
-olcTLSCACertificateFile: ${CA_DIR}/srv.crt
+olcTLSCertificateFile: ${CA_DIR}/srv.crt
 -
-replace: olcTLSCACertificateKeyFile
-olcTLSCACertificateKeyFile: ${CA_DIR}/srv.key
+replace: olcTLSCertificateKeyFile
+olcTLSCertificateKeyFile: ${CA_DIR}/srv.key
 EOF
     ldapmodify -Y EXTERNAL -H ldapi:/// -f /tmp/tls.ldif
     rm -f /tmp/tls.ldif
