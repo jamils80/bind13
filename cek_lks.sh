@@ -298,7 +298,7 @@ EOF
     named-checkzone "${REV_ZONE}" "${REV_FILE}"
 
     systemctl daemon-reload
-    systemctl enable bind9
+    systemctl enable named
     systemctl restart bind9
 
     echo "--- Uji Coba Bagian 3 ---"
