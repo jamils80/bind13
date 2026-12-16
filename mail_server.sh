@@ -1,7 +1,6 @@
 #!/bin/bash
 set -e
 
-# Pastikan PATH menyertakan sbin agar postconf, doveconf, opendkim-genkey, dan sendmail terbaca
 export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
 
 DOMAIN="daffamedia.id"
@@ -45,11 +44,6 @@ CRT_FILE="${SSL_DIR}/srv.crt"
 KEY_FILE="${SSL_DIR}/srv.key"
 CA_FILE="${SSL_DIR}/ca.crt"
 
-if [[ ! -f "${CRT_FILE}" || ! -f "${KEY_FILE}" ]]; then
-    echo "Peringatan: Sertifikat ${CRT_FILE} atau key ${KEY_FILE} belum ditemukan."
-    echo "Pastikan sertifikat_ca.sh sudah dijalankan di ${SSL_DIR}."
-fi
-
 echo "=== 1. Konfigurasi Postfix ==="
 postconf -e "myhostname = ${MAIL_HOST}"
 postconf -e "mydomain = ${DOMAIN}"
@@ -62,10 +56,8 @@ postconf -e "home_mailbox = Maildir/"
 postconf -e "mailbox_command ="
 postconf -e "smtpd_banner = \$myhostname ESMTP \$mail_name (Debian/GNU)"
 
-# Hapus parameter lama smtpd_use_tls agar tidak muncul warning pada Postfix 3.10
 postconf -# smtpd_use_tls 2>/dev/null || true
 
-# Konfigurasi TLS Postfix menggunakan sertifikat CA Daffamedia
 if [[ -f "${CRT_FILE}" && -f "${KEY_FILE}" ]]; then
     postconf -e "smtpd_tls_cert_file = ${CRT_FILE}"
     postconf -e "smtpd_tls_key_file = ${KEY_FILE}"
@@ -79,13 +71,11 @@ if [[ -f "${CRT_FILE}" && -f "${KEY_FILE}" ]]; then
     fi
 fi
 
-# Aktifkan SASL Auth Postfix melalui Dovecot agar client email bisa kirim email
 postconf -e "smtpd_sasl_type = dovecot"
 postconf -e "smtpd_sasl_path = private/auth"
 postconf -e "smtpd_sasl_auth_enable = yes"
 postconf -e "smtpd_recipient_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination"
 
-# Integrasi milter OpenDKIM ke Postfix
 postconf -e "milter_protocol = 6"
 postconf -e "milter_default_action = accept"
 postconf -e "smtpd_milters = inet:localhost:8891"
@@ -173,19 +163,19 @@ EOF
 
 chown -R opendkim:opendkim /etc/opendkim
 
-# Gabungkan dua potongan kunci publik p=... dari default.txt menjadi satu baris utuh dan masukkan ke BIND9
-DKIM_FULL=$(grep -o '"[^"]*"' "${DKIM_DIR}/${SELECTOR}.txt" | tr -d '"' | tr -d '\n' | sed 's/v=DKIM1; h=sha256; k=rsa; p=//')
-if [[ -n "${DKIM_FULL}" ]]; then
-    for ZONE in /etc/bind/db.daffamedia.internal /etc/bind/db.daffamedia.external; do
-        if [[ -f "${ZONE}" ]]; then
+# Masukkan record TXT DKIM (format multi-string <255 char asli dari default.txt) ke semua file zona forward BIND9
+if [[ -d /etc/bind ]]; then
+    for ZONE in /etc/bind/db.*daffamedia* /etc/bind/*internal* /etc/bind/*external*; do
+        if [[ -f "${ZONE}" ]] && grep -q "IN[[:space:]]\+NS" "${ZONE}" && ! grep -q "PTR" "${ZONE}"; then
+            # Hapus record default._domainkey lama (baik 1 baris maupun multi-baris)
+            sed -i '/default\._domainkey/,/)/d' "${ZONE}"
             sed -i '/default\._domainkey/d' "${ZONE}"
-            echo "${SELECTOR}._domainkey IN TXT \"v=DKIM1; h=sha256; k=rsa; p=${DKIM_FULL}\"" >> "${ZONE}"
+            echo "" >> "${ZONE}"
+            cat "${DKIM_DIR}/${SELECTOR}.txt" >> "${ZONE}"
         fi
     done
-    # Pastikan resolver lokal mengarah ke BIND9 agar opendkim-testkey memvalidasi ke DNS lokal
-    if ! grep -q "127.0.0.1" /etc/resolv.conf 2>/dev/null; then
-        echo "nameserver 127.0.0.1" > /etc/resolv.conf
-    fi
+    # Pastikan resolver DNS utama server menunjuk ke 127.0.0.1 di baris pertama
+    printf "nameserver 127.0.0.1\nsearch ${DOMAIN}\n" > /etc/resolv.conf
     systemctl restart named 2>/dev/null || true
 fi
 
@@ -212,6 +202,13 @@ systemctl is-active opendkim postfix dovecot
 echo ""
 echo "=== 5. Pengujian Kirim & Terima Email (User LDAP user1) ==="
 if id "user1" &>/dev/null; then
+    # Pastikan direktori /home/user1 sudah ada meskipun user1 belum pernah login
+    if [[ ! -d /home/user1 ]]; then
+        cp -r /etc/skel /home/user1
+        chown -R user1:10001 /home/user1
+        chmod 750 /home/user1
+    fi
+
     /usr/sbin/sendmail user1@${DOMAIN} <<EOF
 From: admin@${DOMAIN}
 To: user1@${DOMAIN}
@@ -219,9 +216,10 @@ Subject: Uji Coba Mail Server LKS 2026
 
 Halo user1, mail server Daffamedia berhasil terintegrasi dengan OpenLDAP dan OpenDKIM.
 EOF
+    postqueue -f
     sleep 2
     echo "Isi direktori /home/user1/Maildir/new/:"
-    ls -la /home/user1/Maildir/new/ || echo "Folder Maildir belum terbentuk."
+    ls -la /home/user1/Maildir/new/
 else
     echo "Info: Akun user1 belum ditemukan di NSS/LDAP, melewati pengiriman email uji coba."
 fi
