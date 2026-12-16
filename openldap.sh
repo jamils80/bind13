@@ -1,12 +1,16 @@
 #!/bin/bash
 set -e
 
+# 1. Pastikan PATH menyertakan sbin agar dpkg-reconfigure, slappasswd, dan slapd terbaca
+export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+
 LDIF_DIR="/root/ldif"
+CA_DIR="/etc/ssl/daffamedia-ca"
 DOMAIN="daffamedia.id"
 BASE_DN="dc=daffamedia,dc=id"
 ORG_NAME="Daffamedia"
 
-echo "=== Setup OpenLDAP Server - Daffamedia ==="
+echo "=== Setup OpenLDAP Server & PAM/NSS - Daffamedia ==="
 read -p "Masukkan password admin LDAP (cn=admin,${BASE_DN}): " ADMIN_PASS
 read -p "Masukkan password awal untuk user LDAP (user1): " USER_PASS
 
@@ -15,7 +19,7 @@ if [[ -z "$ADMIN_PASS" || -z "$USER_PASS" ]]; then
     exit 1
 fi
 
-echo "Menyiapkan konfigurasi awal slapd (non-interaktif)..."
+echo "[1/5] Menyiapkan konfigurasi awal slapd (non-interaktif)..."
 apt update
 cat <<EOF | debconf-set-selections
 slapd slapd/internal/generated_adminpw password ${ADMIN_PASS}
@@ -28,13 +32,45 @@ slapd slapd/backend select MDB
 slapd slapd/purge_database boolean false
 slapd slapd/move_old_database boolean true
 slapd slapd/allow_ldap_v2 boolean false
+slapd slapd/no_configuration boolean false
 EOF
 
 DEBIAN_FRONTEND=noninteractive apt install -y slapd ldap-utils
 
-# Jika database sudah ada sebelumnya, reconfigure agar domain & admin pw sesuai
+# Reconfigure agar domain & password admin dipastikan sesuai input terbaru
 DEBIAN_FRONTEND=noninteractive dpkg-reconfigure slapd || true
 
+# 2. Aktifkan TLS / LDAPS jika sertifikat CA dari sertifikat_ca.sh tersedia
+if [ -f "${CA_DIR}/srv.crt" ] && [ -f "${CA_DIR}/srv.key" ] && [ -f "${CA_DIR}/ca.crt" ]; then
+    echo "[2/5] Mengaktifkan TLS/LDAPS menggunakan sertifikat Daffamedia..."
+    usermod -aG ssl-cert openldap
+    chown -R root:ssl-cert "${CA_DIR}"
+    chmod 750 "${CA_DIR}"
+    chmod 640 "${CA_DIR}/srv.key"
+
+    cat <<EOF > /tmp/tls.ldif
+dn: cn=config
+changetype: modify
+replace: olcTLSCACertificateFile
+olcTLSCACertificateFile: ${CA_DIR}/ca.crt
+-
+replace: olcTLSCertificateFile
+olcTLSCACertificateFile: ${CA_DIR}/srv.crt
+-
+replace: olcTLSCertificateKeyFile
+olcTLSCertificateKeyFile: ${CA_DIR}/srv.key
+EOF
+    ldapmodify -Y EXTERNAL -H ldapi:/// -f /tmp/tls.ldif || true
+    rm -f /tmp/tls.ldif
+
+    sed -i 's|^SLAPD_SERVICES=.*|SLAPD_SERVICES="ldap:/// ldapi:/// ldaps:///"|' /etc/default/slapd
+    systemctl restart slapd
+else
+    echo "[2/5] Sertifikat di ${CA_DIR} belum ditemukan, melewati konfigurasi LDAPS."
+fi
+
+# 3. Buat LDIF Struktur OU, Group, dan User
+echo "[3/5] Membuat file LDIF untuk OU, Group, dan User (user1)..."
 USER_HASH=$(slappasswd -s "${USER_PASS}")
 
 mkdir -p "${LDIF_DIR}"
@@ -76,15 +112,33 @@ gidNumber: 10001
 userPassword: ${USER_HASH}
 loginShell: /bin/bash
 homeDirectory: /home/user1
+mail: user1@${DOMAIN}
 EOF
 
-echo "Memasukkan data base.ldif dan users.ldif ke OpenLDAP..."
-ldapadd -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/base.ldif" || true
-ldapadd -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/users.ldif" || true
+# Gunakan opsi -c (continue) agar jika root dn sudah ada, ou=Users dan ou=Groups tetap diproses!
+echo "[4/5] Memasukkan data base.ldif dan users.ldif ke OpenLDAP..."
+ldapadd -c -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/base.ldif" || true
+ldapadd -c -x -D "cn=admin,${BASE_DN}" -w "${ADMIN_PASS}" -f "${LDIF_DIR}/users.ldif" || true
 
-echo "Verifikasi pencarian entry user1 di LDAP..."
-ldapsearch -x -b "${BASE_DN}" "(uid=user1)" dn uid uidNumber homeDirectory
+# 4. Instal & Konfigurasi PAM/NSS agar getent passwd & login Linux berfungsi
+echo "[5/5] Menginstal dan mengonfigurasi PAM & NSS (libnss-ldapd, libpam-ldapd)..."
+cat <<EOF | debconf-set-selections
+nslcd nslcd/ldap-uris string ldap://127.0.0.1/
+nslcd nslcd/ldap-base string ${BASE_DN}
+libnss-ldapd libnss-ldapd/nsswitch multiselect passwd, group, shadow
+EOF
+DEBIAN_FRONTEND=noninteractive apt install -y libnss-ldapd libpam-ldapd nscd
 
-echo "=== Uji Coba LDAP ==="
-ldapsearch -x -LLL -b "dc=daffamedia,dc=id" "(uid=user1)" uid homeDirectory loginShell
+# Aktifkan pembuatan direktori /home/user1 otomatis saat pertama kali login
+pam-auth-update --enable mkhomedir --force || true
+if ! grep -q "pam_mkhomedir.so" /etc/pam.d/common-session; then
+    echo "session required pam_mkhomedir.so skel=/etc/skel/ umask=0022" >> /etc/pam.d/common-session
+fi
+
+systemctl enable --now slapd nslcd
+systemctl restart slapd nslcd
+
+echo ""
+echo "=== Uji Coba LDAP & NSS ==="
+ldapsearch -x -LLL -b "${BASE_DN}" "(uid=user1)" uid uidNumber homeDirectory loginShell mail
 getent passwd user1
