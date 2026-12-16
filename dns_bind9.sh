@@ -152,7 +152,7 @@ cat <<EOF > "${REV_FILE_EXT}"
 1       IN      PTR     daffamedia.id.
 EOF
 
-# 7. /etc/bind/named.conf.local (Split DNS View Internal & Eksternal - Tanpa include default-zones)
+# 7. /etc/bind/named.conf.local (Split DNS View Internal & Eksternal)
 cat <<EOF > "${BIND_DIR}/named.conf.local"
 view "internal" {
     match-clients { internal-net; };
@@ -190,6 +190,11 @@ EOF
 chown -R root:bind "${BIND_DIR}"
 chmod -R 644 "${BIND_DIR}"/db.* "${BIND_DIR}"/named.conf*
 
+# Paksa daemon BIND berjalan pada IPv4 saja agar log bersih dari error IPv6
+if [ -f /etc/default/named ]; then
+    sed -i 's/OPTIONS="-u bind"/OPTIONS="-u bind -4"/' /etc/default/named
+fi
+
 echo "Memvalidasi konfigurasi dan file zona..."
 named-checkconf -z
 named-checkzone daffamedia.id "${FWD_FILE_INT}"
@@ -197,10 +202,10 @@ named-checkzone daffamedia.id "${FWD_FILE_EXT}"
 named-checkzone "${REV_ZONE_INT}" "${REV_FILE_INT}"
 named-checkzone "${REV_ZONE_EXT}" "${REV_FILE_EXT}"
 
-echo "Mengaktifkan dan merestart layanan bind9..."
-systemctl enable bind9
-systemctl restart bind9
-systemctl status bind9 --no-pager
+echo "Mengaktifkan dan merestart layanan named..."
+systemctl enable named
+systemctl restart named
+systemctl status named --no-pager
 
 echo ""
 echo "=== Pengujian Cepat Internal (Split DNS & PTR) ==="
