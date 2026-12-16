@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Pastikan PATH menyertakan sbin agar postconf, doveconf, dan opendkim-genkey terbaca
+# Pastikan PATH menyertakan sbin agar postconf, doveconf, opendkim-genkey, dan sendmail terbaca
 export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
 
 DOMAIN="daffamedia.id"
@@ -34,6 +34,12 @@ dovecot-pop3d dovecot-pop3d/create-ssl-cert boolean false
 EOF
 
 DEBIAN_FRONTEND=noninteractive apt install -y postfix dovecot-core dovecot-imapd dovecot-pop3d opendkim opendkim-tools
+
+# Pulihkan file conf.d bawaan Dovecot 2.4 jika sebelumnya sempat tertimpa sintaks Dovecot 2.3
+if grep -q "disable_plaintext_auth" /etc/dovecot/conf.d/10-auth.conf 2>/dev/null || [ ! -f /etc/dovecot/conf.d/10-auth.conf ]; then
+    rm -f /etc/dovecot/conf.d/10-auth.conf /etc/dovecot/conf.d/10-mail.conf /etc/dovecot/conf.d/10-ssl.conf
+    DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::="--force-confmiss" install --reinstall -y dovecot-core dovecot-imapd dovecot-pop3d
+fi
 
 CRT_FILE="${SSL_DIR}/srv.crt"
 KEY_FILE="${SSL_DIR}/srv.key"
@@ -86,7 +92,6 @@ postconf -e "smtpd_milters = inet:localhost:8891"
 postconf -e "non_smtpd_milters = \$smtpd_milters"
 
 echo "=== 2. Konfigurasi Dovecot 2.4 (Maildir + IMAP/POP3 + SASL) ==="
-# Gunakan file override 99-daffamedia.conf dengan sintaks Dovecot 2.4 agar tidak merusak conf.d bawaan
 cat <<EOF > /etc/dovecot/conf.d/99-daffamedia.conf
 mail_driver = maildir
 mail_path = ~/Maildir
@@ -112,14 +117,7 @@ ssl_server_key_file = ${KEY_FILE}
 EOF
 fi
 
-# Kembalikan file 10-mail.conf, 10-auth.conf, dan 10-ssl.conf bawaan paket jika sebelumnya tertimpa sintaks Dovecot 2.3
-if grep -q "disable_plaintext_auth" /etc/dovecot/conf.d/10-auth.conf 2>/dev/null; then
-    apt-get -o Dpkg::Options::="--force-confmiss" install --reinstall -y dovecot-core
-    rm -f /etc/dovecot/conf.d/10-auth.conf /etc/dovecot/conf.d/10-mail.conf /etc/dovecot/conf.d/10-ssl.conf
-    DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::="--force-confnew" install --reinstall -y dovecot-core dovecot-imapd dovecot-pop3d
-fi
-
-echo "=== 3. Konfigurasi OpenDKIM ==="
+echo "=== 3. Konfigurasi OpenDKIM & Sinkronisasi DNS BIND9 ==="
 mkdir -p "${DKIM_DIR}" /run/opendkim
 chown -R opendkim:opendkim /run/opendkim
 
@@ -175,14 +173,19 @@ EOF
 
 chown -R opendkim:opendkim /etc/opendkim
 
-# Masukkan otomatis Public Key DKIM ke zona DNS BIND9 jika file zona tersedia
-DKIM_PUB_KEY=$(grep -o '"p=[^"]*"' "${DKIM_DIR}/${SELECTOR}.txt" | tr -d '"' | sed 's/^p=//')
-if [[ -n "${DKIM_PUB_KEY}" ]]; then
-    for ZONE_FILE in /etc/bind/db.daffamedia.internal /etc/bind/db.daffamedia.external; do
-        if [[ -f "${ZONE_FILE}" ]]; then
-            sed -i "s|ISI_PUBLIC_KEY_OPENDKIM|${DKIM_PUB_KEY}|g" "${ZONE_FILE}"
+# Gabungkan dua potongan kunci publik p=... dari default.txt menjadi satu baris utuh dan masukkan ke BIND9
+DKIM_FULL=$(grep -o '"[^"]*"' "${DKIM_DIR}/${SELECTOR}.txt" | tr -d '"' | tr -d '\n' | sed 's/v=DKIM1; h=sha256; k=rsa; p=//')
+if [[ -n "${DKIM_FULL}" ]]; then
+    for ZONE in /etc/bind/db.daffamedia.internal /etc/bind/db.daffamedia.external; do
+        if [[ -f "${ZONE}" ]]; then
+            sed -i '/default\._domainkey/d' "${ZONE}"
+            echo "${SELECTOR}._domainkey IN TXT \"v=DKIM1; h=sha256; k=rsa; p=${DKIM_FULL}\"" >> "${ZONE}"
         fi
     done
+    # Pastikan resolver lokal mengarah ke BIND9 agar opendkim-testkey memvalidasi ke DNS lokal
+    if ! grep -q "127.0.0.1" /etc/resolv.conf 2>/dev/null; then
+        echo "nameserver 127.0.0.1" > /etc/resolv.conf
+    fi
     systemctl restart named 2>/dev/null || true
 fi
 
@@ -196,13 +199,29 @@ systemctl restart postfix
 systemctl restart dovecot
 
 echo ""
-echo "=== Uji Coba Port Mail & DKIM ==="
+echo "=== 4. Uji Coba Port Mail & Validasi DKIM ==="
 for port in 25 143 110; do
     timeout 2 bash -c "</dev/tcp/127.0.0.1/${port}" && echo "Port ${port}: OPEN" || echo "Port ${port}: CLOSED"
 done
+
 opendkim-testkey -d "${DOMAIN}" -s "${SELECTOR}" -vvv || true
+
 echo "=== Status Layanan ==="
 systemctl is-active opendkim postfix dovecot
 
-echo "=== Catatan DNS TXT Record untuk DKIM (${SELECTOR}._domainkey.${DOMAIN}) ==="
-cat "${DKIM_DIR}/${SELECTOR}.txt"
+echo ""
+echo "=== 5. Pengujian Kirim & Terima Email (User LDAP user1) ==="
+if id "user1" &>/dev/null; then
+    /usr/sbin/sendmail user1@${DOMAIN} <<EOF
+From: admin@${DOMAIN}
+To: user1@${DOMAIN}
+Subject: Uji Coba Mail Server LKS 2026
+
+Halo user1, mail server Daffamedia berhasil terintegrasi dengan OpenLDAP dan OpenDKIM.
+EOF
+    sleep 2
+    echo "Isi direktori /home/user1/Maildir/new/:"
+    ls -la /home/user1/Maildir/new/ || echo "Folder Maildir belum terbentuk."
+else
+    echo "Info: Akun user1 belum ditemukan di NSS/LDAP, melewati pengiriman email uji coba."
+fi
