@@ -3,6 +3,7 @@ set -e
 
 CA_DIR="/etc/ssl/daffamedia-ca"
 
+apt update && apt install -y openssl ca-certificates
 echo "=== Setup Root CA & Sertifikat TLS Daffamedia ==="
 read -p "Masukkan nomor absen / peserta (X) [kosongkan jika tidak perlu IP di SAN]: " ABSEN
 
