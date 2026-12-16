@@ -1,6 +1,8 @@
 #!/bin/bash
 set -e
 
+export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+
 WEBMAIL_HOST="webmail.daffamedia.id"
 MAIL_HOST="mail.daffamedia.id"
 SSL_DIR="/etc/ssl/daffamedia-ca"
@@ -28,11 +30,18 @@ apt update
 cat <<EOF | debconf-set-selections
 roundcube-core roundcube/dbconfig-install boolean false
 roundcube-core roundcube/database-type select mysql
+roundcube-core roundcube/reconfigure-webserver multiselect none
 EOF
 
 DEBIAN_FRONTEND=noninteractive apt install -y \
-    nginx mariadb-server php-fpm php-cli php-mysql php-intl php-mbstring \
+    curl nginx mariadb-server php-fpm php-cli php-mysql php-intl php-mbstring \
     php-xml php-curl php-zip php-gd php-json php-gmp roundcube roundcube-mysql
+
+# Pastikan Apache2 tidak aktif jika ikut terpasang sebagai dependensi paket
+if systemctl list-unit-files | grep -q "^apache2.service"; then
+    systemctl stop apache2 2>/dev/null || true
+    systemctl disable apache2 2>/dev/null || true
+fi
 
 systemctl start mariadb
 systemctl enable mariadb
@@ -63,10 +72,8 @@ cat <<EOF > /etc/roundcube/config.inc.php
 \$config = array();
 
 \$config['db_dsnw'] = 'mysqli://${DB_USER}:${DB_PASS}@localhost/${DB_NAME}';
-\$config['default_host'] = 'localhost';
-\$config['default_port'] = 143;
-\$config['smtp_server'] = 'localhost';
-\$config['smtp_port'] = 25;
+\$config['imap_host'] = 'localhost:143';
+\$config['smtp_host'] = 'localhost:25';
 \$config['smtp_user'] = '';
 \$config['smtp_pass'] = '';
 \$config['support_url'] = '';
@@ -171,12 +178,15 @@ nginx -t
 
 PHP_SVC=$(basename "${PHP_SOCK}" .sock)
 systemctl restart "${PHP_SVC}" || true
+systemctl enable "${PHP_SVC}" || true
 systemctl restart nginx
 systemctl enable nginx
 
+echo ""
 echo "=== Status Layanan ==="
 systemctl is-active mariadb nginx "${PHP_SVC}" || true
 echo "Webmail siap diakses di: https://${WEBMAIL_HOST} (atau http://${WEBMAIL_HOST})"
 
+echo ""
 echo "=== Uji Coba HTTP/HTTPS Roundcube ==="
 curl -k -s -L -o /dev/null -w "HTTP Status: %{http_code}\n" "https://127.0.0.1/" -H "Host: ${WEBMAIL_HOST}"
