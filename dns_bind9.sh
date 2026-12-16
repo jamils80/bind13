@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# Pastikan PATH menyertakan sbin agar named-checkconf dan named-checkzone selalu terbaca
+export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+
 BIND_DIR="/etc/bind"
 BACKUP_DIR="/root/bind-backup-$(date +%F_%H%M%S)"
 
@@ -32,13 +35,13 @@ mkdir -p "${BACKUP_DIR}"
 cp -a "${BIND_DIR}"/*.conf* "${BIND_DIR}"/db.* "${BACKUP_DIR}/" 2>/dev/null || true
 echo "Backup konfigurasi lama disimpan di: ${BACKUP_DIR}"
 
-# 1. Perbaiki /etc/bind/named.conf agar tidak ada zona di luar blok view
+# 1. /etc/bind/named.conf (Hanya memuat options dan local agar tidak ada zona di luar view)
 cat <<EOF > "${BIND_DIR}/named.conf"
 include "/etc/bind/named.conf.options";
 include "/etc/bind/named.conf.local";
 EOF
 
-# 2. /etc/bind/named.conf.options (Hapus allow-recursion global agar tidak bentrok dengan view)
+# 2. /etc/bind/named.conf.options (Tanpa allow-recursion global agar tidak konflik dengan view)
 cat <<EOF > "${BIND_DIR}/named.conf.options"
 acl "internal-net" {
     127.0.0.1;
@@ -62,7 +65,7 @@ options {
 };
 EOF
 
-# 3. Zona Forward Internal: /etc/bind/db.daffamedia.internal (IP Lokal 10.X.20.10)
+# 3. Zona Forward Internal: /etc/bind/db.daffamedia.internal (IP Lokal Server 10.X.20.10)
 cat <<EOF > "${FWD_FILE_INT}"
 \$TTL    604800
 @       IN      SOA     srv.daffamedia.id. admin.daffamedia.id. (
@@ -83,7 +86,7 @@ webmail IN      A       ${IP_SRV}
 ldap    IN      A       ${IP_SRV}
 www     IN      A       ${IP_SRV}
 
-; Record TXT SPF, DMARC, DKIM
+; Record TXT untuk Keamanan Email (SPF, DMARC, DKIM)
 @       IN      TXT     "v=spf1 mx a ip4:${IP_SRV} ip4:${IP_PUB} -all"
 _dmarc  IN      TXT     "v=DMARC1; p=none; rua=mailto:admin@daffamedia.id"
 default._domainkey IN TXT "v=DKIM1; k=rsa; p=ISI_PUBLIC_KEY_OPENDKIM"
@@ -109,7 +112,7 @@ mail    IN      A       ${IP_PUB}
 webmail IN      A       ${IP_PUB}
 www     IN      A       ${IP_PUB}
 
-; Record TXT SPF, DMARC, DKIM
+; Record TXT untuk Keamanan Email (SPF, DMARC, DKIM)
 @       IN      TXT     "v=spf1 mx a ip4:${IP_SRV} ip4:${IP_PUB} -all"
 _dmarc  IN      TXT     "v=DMARC1; p=none; rua=mailto:admin@daffamedia.id"
 default._domainkey IN TXT "v=DKIM1; k=rsa; p=ISI_PUBLIC_KEY_OPENDKIM"
@@ -149,14 +152,12 @@ cat <<EOF > "${REV_FILE_EXT}"
 1       IN      PTR     daffamedia.id.
 EOF
 
-# 7. /etc/bind/named.conf.local (Split DNS View Internal & Eksternal)
+# 7. /etc/bind/named.conf.local (Split DNS View Internal & Eksternal - Tanpa include default-zones)
 cat <<EOF > "${BIND_DIR}/named.conf.local"
 view "internal" {
     match-clients { internal-net; };
     recursion yes;
     allow-recursion { internal-net; };
-
-    include "/etc/bind/named.conf.default-zones";
 
     zone "daffamedia.id" {
         type master;
@@ -185,6 +186,10 @@ view "eksternal" {
 };
 EOF
 
+# Pastikan kepemilikan folder /etc/bind sesuai untuk user bind
+chown -R root:bind "${BIND_DIR}"
+chmod -R 644 "${BIND_DIR}"/db.* "${BIND_DIR}"/named.conf*
+
 echo "Memvalidasi konfigurasi dan file zona..."
 named-checkconf -z
 named-checkzone daffamedia.id "${FWD_FILE_INT}"
@@ -192,7 +197,12 @@ named-checkzone daffamedia.id "${FWD_FILE_EXT}"
 named-checkzone "${REV_ZONE_INT}" "${REV_FILE_INT}"
 named-checkzone "${REV_ZONE_EXT}" "${REV_FILE_EXT}"
 
-echo "Merestart layanan bind9..."
+echo "Mengaktifkan dan merestart layanan bind9..."
 systemctl enable bind9
 systemctl restart bind9
 systemctl status bind9 --no-pager
+
+echo ""
+echo "=== Pengujian Cepat Internal (Split DNS & PTR) ==="
+dig @"${IP_SRV}" daffamedia.id +short
+dig @"${IP_SRV}" -x "${IP_SRV}" +short
