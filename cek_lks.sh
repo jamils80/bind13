@@ -1,6 +1,8 @@
 #!/bin/bash
 set -E
 
+export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+
 DOMAIN="daffamedia.id"
 BASE_DN="dc=daffamedia,dc=id"
 ORG_NAME="Daffamedia"
@@ -299,10 +301,10 @@ EOF
 
     systemctl daemon-reload
     systemctl enable named
-    systemctl restart bind9
+    systemctl restart named
 
     echo "--- Uji Coba Bagian 3 ---"
-    systemctl is-active bind9
+    systemctl is-active named
     dig @127.0.0.1 "${SRV_HOST}" +short
     dig @127.0.0.1 "ldap.${DOMAIN}" +short
     dig @127.0.0.1 -x "${IP_SRV}" +short
@@ -420,7 +422,7 @@ EOF
 }
 
 # =====================================================================
-# BAGIAN 5: Mail Server (Postfix + Dovecot + OpenDKIM)
+# BAGIAN 5: Mail Server (Postfix + Dovecot 2.4 + OpenDKIM)
 # =====================================================================
 part5_mail_server() {
     CURRENT_STEP="Bagian 5: Mail Server"
@@ -485,10 +487,9 @@ service auth {
   }
 }
 ssl = yes
-ssl_server_cert_file = /etc/ssl/daffamedia-ca/srv.crt
-ssl_server_key_file = /etc/ssl/daffamedia-ca/srv.key
+ssl_server_cert_file = ${CRT_FILE}
+ssl_server_key_file = ${KEY_FILE}
 EOF
-    fi
 
     mkdir -p "${DKIM_DIR}"
     if [[ ! -f "${DKIM_DIR}/${SELECTOR}.private" ]]; then
@@ -729,12 +730,18 @@ part7_samba() {
     apt update -qq
     DEBIAN_FRONTEND=noninteractive apt install -y -qq samba samba-common-bin smbclient
 
+    if systemctl list-unit-files | grep -q "^samba-ad-dc.service"; then
+        systemctl stop samba-ad-dc 2>/dev/null || true
+        systemctl disable samba-ad-dc 2>/dev/null || true
+    fi
+
     mkdir -p "${PUBLIC_DIR}" "${PRIVATE_DIR}"
     chmod 0777 "${PUBLIC_DIR}"
     chown nobody:nogroup "${PUBLIC_DIR}"
 
     if id "${SMB_USER}" >/dev/null 2>&1; then
-        chown -R "${SMB_USER}:${SMB_USER}" "${PRIVATE_DIR}"
+        SMB_GROUP=$(id -gn "${SMB_USER}")
+        chown -R "${SMB_USER}:${SMB_GROUP}" "${PRIVATE_DIR}"
         chmod 0770 "${PRIVATE_DIR}"
         (echo "${SMB_PASS}"; echo "${SMB_PASS}") | smbpasswd -s -a "${SMB_USER}"
         smbpasswd -e "${SMB_USER}"
@@ -790,7 +797,7 @@ EOF
     systemctl is-active smbd
     smbclient //127.0.0.1/public -N -c "ls" || true
     if id "${SMB_USER}" >/dev/null 2>&1; then
-        (echo "${SMB_PASS}"; echo "ls") | smbclient //127.0.0.1/private -U "${SMB_USER}" || true
+        smbclient //127.0.0.1/private -U "${SMB_USER}%${SMB_PASS}" -c "ls" || true
     fi
 }
 
