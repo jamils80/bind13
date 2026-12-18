@@ -7,7 +7,6 @@ SMB_CONF="/etc/samba/smb.conf"
 BACKUP_DIR="/root/samba-backup-$(date +%F_%H%M%S)"
 PUBLIC_DIR="/srv/samba/public"
 PRIVATE_DIR="/srv/samba/private"
-SMB_USER="user1"
 
 echo "=== Setup File Sharing Samba - Daffamedia ==="
 read -p "Masukkan nomor absen / peserta (X): " X
@@ -16,6 +15,9 @@ if ! [[ "$X" =~ ^[0-9]+$ ]]; then
     echo "Error: Nomor absen harus berupa angka positif."
     exit 1
 fi
+
+read -p "Masukkan nama user Samba (default: user): " SMB_USER
+SMB_USER=${SMB_USER:-user}
 
 read -s -p "Masukkan password Samba untuk user '${SMB_USER}': " SMB_PASS
 echo ""
@@ -51,22 +53,29 @@ mkdir -p "${PUBLIC_DIR}" "${PRIVATE_DIR}"
 chmod 0777 "${PUBLIC_DIR}"
 chown nobody:nogroup "${PUBLIC_DIR}"
 
-# Folder private: khusus user terotentikasi (gunakan grup utama user dari NSS/LDAP)
-if id "${SMB_USER}" >/dev/null 2>&1; then
-    SMB_GROUP=$(id -gn "${SMB_USER}")
-    chown -R "${SMB_USER}:${SMB_GROUP}" "${PRIVATE_DIR}"
-    chmod 0770 "${PRIVATE_DIR}"
-else
-    echo "Peringatan: User sistem '${SMB_USER}' belum ditemukan. Pastikan NSS/LDAP user1 aktif atau buat user lokal terlebih dahulu."
-    chown -R root:root "${PRIVATE_DIR}"
-    chmod 0750 "${PRIVATE_DIR}"
+# Cek apakah user sudah ada di sistem (lokal atau LDAP). Jika belum, tawarkan buat user lokal.
+if ! id "${SMB_USER}" >/dev/null 2>&1; then
+    echo "Peringatan: User sistem '${SMB_USER}' belum ditemukan."
+    read -p "Buat user lokal '${SMB_USER}' sekarang agar Samba bisa didaftarkan? (y/n): " CREATE_LOCAL
+    if [[ "$CREATE_LOCAL" =~ ^[Yy]$ ]]; then
+        useradd -m -s /bin/bash "${SMB_USER}"
+        echo "${SMB_USER}:${SMB_PASS}" | chpasswd
+        echo "[OK] User lokal '${SMB_USER}' berhasil dibuat."
+    else
+        echo "Error: User '${SMB_USER}' tidak ada. Pastikan NSS/LDAP aktif terlebih dahulu."
+        exit 1
+    fi
 fi
 
-# Daftarkan / perbarui password Samba user jika user ada di sistem
-if id "${SMB_USER}" >/dev/null 2>&1; then
-    (echo "${SMB_PASS}"; echo "${SMB_PASS}") | smbpasswd -s -a "${SMB_USER}"
-    smbpasswd -e "${SMB_USER}"
-fi
+# Atur kepemilikan folder private ke user yang sudah dipastikan ada
+SMB_GROUP=$(id -gn "${SMB_USER}")
+chown -R "${SMB_USER}:${SMB_GROUP}" "${PRIVATE_DIR}"
+chmod 0770 "${PRIVATE_DIR}"
+
+# Daftarkan & aktifkan password Samba user
+echo "Mendaftarkan '${SMB_USER}' ke Samba..."
+(echo "${SMB_PASS}"; echo "${SMB_PASS}") | smbpasswd -s -a "${SMB_USER}"
+smbpasswd -e "${SMB_USER}"
 
 echo "Menulis konfigurasi ${SMB_CONF}..."
 cat <<EOF > "${SMB_CONF}"
@@ -121,8 +130,9 @@ if systemctl list-unit-files | grep -q "^nmbd.service"; then
 fi
 
 echo ""
-echo "=== Status Layanan Samba ==="
+echo "=== Verifikasi User & Layanan Samba ==="
 systemctl is-active smbd
+pdbedit -L | grep "^${SMB_USER}:"
 smbclient -L localhost -N || true
 
 echo ""
