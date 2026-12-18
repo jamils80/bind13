@@ -2,7 +2,7 @@
 set -e
 
 # Sesuaikan nama interface aktif Anda (misalnya enp0s3, ens33, atau eth0)
-IFACE="enp0s3"
+IFACE="enp1s0"
 
 echo "=== Konfigurasi IP Address Debian 13 (LKS) ==="
 read -p "Masukkan nomor absen / peserta (X): " ABSEN
