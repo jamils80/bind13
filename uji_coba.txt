@@ -50,11 +50,13 @@ Di Debian:
 
   systemctl is-active named
 
-  dig @127.0.0.1 srv.daffamedia.id +short
+  nslookup srv.daffamedia.id
 
-  dig @127.0.0.1 webmail.daffamedia.id +short
+  nslookup webmail.daffamedia.id 
 
-  dig @127.0.0.1 -x 10.2.20.10 +short
+  nslookup ldap.daffamedia.id 
+
+  nslookup 10.2.20.10
 
 
 
