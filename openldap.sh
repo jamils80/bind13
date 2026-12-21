@@ -1,4 +1,4 @@
-cat <<'EOF' > /root/openldap.sh
+cat <<'EOF' > /etc/openldap.sh
 #!/bin/bash
 set -e
 
