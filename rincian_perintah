@@ -1,0 +1,214 @@
+================================================================================
+PANDUAN RINCIAN INSTALASI & KONFIGURASI (NANO) - DEBIAN 13 LKS 2026
+Domain      : daffamedia.id (srv.daffamedia.id)
+IP Server   : 10.2.20.10/24 (ens34) | Alias: 172.16.2.1/24
+IP Klien    : 172.16.2.100/24
+Akun Uji    : user / user
+================================================================================
+
+--------------------------------------------------------------------------------
+1. IP ADDRESS, HOSTNAME & HOSTS (set_ipadd.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install / Dasar:
+    hostnamectl set-hostname srv.daffamedia.id
+
+[B] Perintah Konfigurasi (nano):
+    nano /etc/network/interfaces
+    # Pastikan ens34 memakai static 10.2.20.10/24 & dns-nameservers 127.0.0.1
+    # Tambahkan alias jika perlu:
+    #   up ip addr add 172.16.2.1/24 dev ens34
+
+    nano /etc/hosts
+    # Tambahkan baris:
+    #   10.2.20.10 srv.daffamedia.id srv
+
+    nano /etc/resolv.conf
+    # Isi:
+    #   nameserver 127.0.0.1
+    #   nameserver 10.2.20.10
+    #   search daffamedia.id
+    # Kunci agar tidak ditimpa DHCP:
+    chattr +i /etc/resolv.conf
+
+[C] Aktivasi & Cek:
+    systemctl restart networking
+    ip -br a && ip route && hostnamectl --static
+
+
+--------------------------------------------------------------------------------
+2. ROOT CA & SERTIFIKAT TLS (sertifikat_ca.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y openssl ca-certificates
+
+[B] Perintah Konfigurasi (nano):
+    mkdir -p /etc/ssl/daffamedia-ca
+    nano /etc/ssl/daffamedia-ca/san.cnf
+    # Isi Subject Alternative Name (SAN): srv, mail, webmail, ldap, daffamedia.id, IP 10.2.20.10
+
+[C] Generate & Daftarkan CA:
+    openssl genrsa -out /etc/ssl/daffamedia-ca/ca.key 4096
+    openssl req -x509 -new -nodes -key /etc/ssl/daffamedia-ca/ca.key -sha256 -days 3650 -out /etc/ssl/daffamedia-ca/ca.crt
+    openssl genrsa -out /etc/ssl/daffamedia-ca/srv.key 2048
+    openssl req -new -key /etc/ssl/daffamedia-ca/srv.key -out /etc/ssl/daffamedia-ca/srv.csr
+    openssl x509 -req -in /etc/ssl/daffamedia-ca/srv.csr -CA /etc/ssl/daffamedia-ca/ca.crt -CAkey /etc/ssl/daffamedia-ca/ca.key -CAcreateserial -out /etc/ssl/daffamedia-ca/srv.crt -days 825 -sha256 -extfile /etc/ssl/daffamedia-ca/san.cnf
+    cp /etc/ssl/daffamedia-ca/ca.crt /usr/local/share/ca-certificates/daffamedia-ca.crt
+    update-ca-certificates
+
+[D] Verifikasi:
+    openssl verify -CAfile /etc/ssl/daffamedia-ca/ca.crt /etc/ssl/daffamedia-ca/srv.crt
+
+
+--------------------------------------------------------------------------------
+3. DNS SERVER - BIND9 SPLIT-HORIZON (dns_bind9.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y bind9 bind9utils dnsutils
+
+[B] Perintah Konfigurasi (nano):
+    nano /etc/bind/named.conf.options
+    # Atur ACL internal-net (10.2.20.0/24; 172.16.2.0/24;), forwarders, listen-on-v6 none;
+
+    nano /etc/bind/named.conf.local
+    # Atur view "internal" (recursion yes) & view "external" (recursion no)
+
+    nano /etc/bind/db.daffamedia.internal
+    nano /etc/bind/db.daffamedia.external
+    nano /etc/bind/db.10.2.20
+
+[C] Validasi & Aktivasi:
+    named-checkconf
+    named-checkzone daffamedia.id /etc/bind/db.daffamedia.internal
+    systemctl enable --now named
+    systemctl restart named
+
+[D] Verifikasi:
+    dig @127.0.0.1 srv.daffamedia.id +short
+    dig @127.0.0.1 -x 10.2.20.10 +short
+
+
+--------------------------------------------------------------------------------
+4. OPENLDAP & NSS/PAM - NSLCD (openldap.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y slapd ldap-utils nslcd libnss-ldapd libpam-ldapd
+    # Saat dialog nslcd muncul:
+    #   LDAP server URI  : ldap://127.0.0.1/
+    #   LDAP search base : dc=daffamedia,dc=id
+    #   Name services    : [*] passwd, [*] group, [*] shadow
+
+[B] Perintah Konfigurasi (nano):
+    nano /etc/nslcd.conf
+    # Pastikan: uri ldap://127.0.0.1/ , base dc=daffamedia,dc=id , ldap_version 3
+    chown root:nslcd /etc/nslcd.conf && chmod 640 /etc/nslcd.conf
+
+    nano /etc/nsswitch.conf
+    # Tambahkan kata "ldap" pada baris passwd:, group:, dan shadow:
+
+    nano /root/base.ldif
+    nano /root/users.ldif
+
+[C] Impor LDIF & Aktivasi:
+    ldapadd -x -D "cn=admin,dc=daffamedia,dc=id" -W -f /root/base.ldif
+    ldapadd -x -D "cn=admin,dc=daffamedia,dc=id" -W -f /root/users.ldif
+    pam-auth-update --enable mkhomedir
+    systemctl enable --now slapd nslcd
+    systemctl restart slapd nslcd
+
+[D] Verifikasi:
+    getent passwd user
+    ldapsearch -x -b 'dc=daffamedia,dc=id' '(uid=user)'
+
+
+--------------------------------------------------------------------------------
+5. MAIL SERVER - POSTFIX, DOVECOT 2.4 & OPENDKIM (mail_server.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y postfix dovecot-imapd dovecot-pop3d opendkim opendkim-tools
+
+[B] Perintah Konfigurasi (nano):
+    nano /etc/postfix/main.cf
+    # Atur myhostname = mail.daffamedia.id, home_mailbox = Maildir/, TLS, milter port 8891
+
+    nano /etc/dovecot/conf.d/99-daffamedia.conf
+    # Atur mail_driver = maildir, mail_path = ~/Maildir, auth_allow_cleartext = yes, SSL
+
+    nano /etc/opendkim.conf
+    nano /etc/opendkim/KeyTable
+    nano /etc/opendkim/SigningTable
+    nano /etc/opendkim/TrustedHosts
+
+[C] Aktivasi & Cek:
+    postfix check && doveconf -n > /dev/null
+    systemctl enable --now opendkim postfix dovecot
+    systemctl restart opendkim postfix dovecot
+    doveadm auth test user user
+    ss -tulpn | grep -E ':(25|110|143)'
+
+
+--------------------------------------------------------------------------------
+6. WEBMAIL ROUNDCUBE - NGINX, PHP-FPM & MARIADB (rouncube_nginx.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y nginx mariadb-server php8.4-fpm php8.4-mysql php8.4-mbstring php8.4-xml php8.4-intl php8.4-curl roundcube roundcube-mysql
+
+[B] Perintah Konfigurasi (nano):
+    nano /etc/roundcube/config.inc.php
+    # Atur db_dsnw, IMAP port 143, SMTP port 25, des_key, username_domain
+
+    nano /etc/nginx/sites-available/roundcube
+    # Virtual host HTTP (redirect ke HTTPS) + HTTPS dengan fastcgi_pass php8.4-fpm.sock
+
+[C] Aktivasi & Cek:
+    ln -sf /etc/nginx/sites-available/roundcube /etc/nginx/sites-enabled/roundcube
+    nginx -t
+    systemctl enable --now mariadb php8.4-fpm nginx
+    systemctl restart mariadb php8.4-fpm nginx
+    curl -Ik https://webmail.daffamedia.id | head -n 10
+
+
+--------------------------------------------------------------------------------
+7. FILE SHARING - SAMBA (samba.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y samba smbclient
+
+[B] Perintah Konfigurasi (nano):
+    mkdir -p /srv/samba/public /srv/samba/private
+    chmod 0777 /srv/samba/public
+    chmod 0770 /srv/samba/private
+
+    nano /etc/samba/smb.conf
+    # Tambahkan share [public] & [private] serta hosts allow = 127. 10.2.20. 172.16.2.
+
+[C] User Samba, Aktivasi & Cek:
+    smbpasswd -a user && smbpasswd -e user
+    testparm -s
+    systemctl enable --now smbd
+    systemctl restart smbd
+    smbclient -L //127.0.0.1 -N
+    smbclient //127.0.0.1/private -U user%user -c 'ls'
+
+
+--------------------------------------------------------------------------------
+8. SSH HARDENING & FIREWALL NFTABLES (ssh_nftables.sh)
+--------------------------------------------------------------------------------
+[A] Perintah Install:
+    apt update && apt install -y openssh-server nftables
+
+[B] Perintah Konfigurasi (nano):
+    nano /etc/ssh/sshd_config.d/99-daffamedia-hardening.conf
+    # Atur kebijakan hardening (PermitRootLogin, MaxAuthTries, dll.)
+
+    nano /etc/nftables.conf
+    # Atur set trusted_nets (10.2.20.0/24, 172.16.2.0/24), policy drop, buka port layanan
+
+[C] Validasi, Aktivasi & Cek Akhir (12 Layanan):
+    sshd -t
+    nft -c -f /etc/nftables.conf
+    systemctl enable --now ssh nftables
+    systemctl restart ssh nftables
+
+    # CEK SELURUH 12 LAYANAN (Pastikan semua baris "active"):
+    systemctl is-active named slapd nslcd opendkim postfix dovecot mariadb php8.4-fpm nginx smbd ssh nftables
+================================================================================
