@@ -1,29 +1,19 @@
 #!/bin/bash
 set -e
 
-# Sesuaikan nama interface aktif Anda (misalnya enp0s3, ens33, atau eth0)
 IFACE="enp1s0"
-
-echo "=== Konfigurasi IP Address Debian 13 (LKS) ==="
-read -p "Masukkan nomor absen / peserta (X): " ABSEN
-
-# Validasi agar input tidak kosong dan berupa angka
-if ! [[ "$ABSEN" =~ ^[0-9]+$ ]]; then
-    echo "Error: Nomor absen harus berupa angka positif."
-    exit 1
-fi
+ABSEN=2
 
 ADDRESS="10.${ABSEN}.20.10/24"
 GATEWAY="10.${ABSEN}.20.1"
 
+echo "=== Konfigurasi IP Address Debian 13 (Absen = ${ABSEN}) ==="
 echo "Interface : ${IFACE}"
 echo "IP Address: ${ADDRESS}"
 echo "Gateway   : ${GATEWAY}"
 
-# Backup konfigurasi sebelumnya
-cp /etc/network/interfaces /etc/network/interfaces.bak.$(date +%F_%H%M%S)
+cp /etc/network/interfaces /etc/network/interfaces.bak.$(date +%F_%H%M%S) 2>/dev/null || true
 
-# Tulis konfigurasi IP statis ke /etc/network/interfaces
 cat <<EOF > /etc/network/interfaces
 source /etc/network/interfaces.d/*
 
@@ -34,11 +24,11 @@ auto ${IFACE}
 iface ${IFACE} inet static
     address ${ADDRESS}
     gateway ${GATEWAY}
-    dns-nameservers 8.8.8.8
+    dns-nameservers 127.0.0.1 8.8.8.8
 EOF
 
-echo "Menerapkan konfigurasi jaringan..."
-systemctl restart networking
+# Pastikan /etc/hosts memuat FQDN server
+grep -q "srv.daffamedia.id" /etc/hosts || echo "10.${ABSEN}.20.10 srv.daffamedia.id srv" >> /etc/hosts
 
-echo "Konfigurasi selesai. Status IP saat ini:"
+systemctl restart networking
 ip -br a show dev "${IFACE}"
