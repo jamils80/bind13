@@ -159,3 +159,16 @@ if id "${TARGET_USER}" &>/dev/null; then
     echo "Subject: Uji Coba Mail Server" | /usr/sbin/sendmail "${TARGET_USER}@${DOMAIN}" || true
 fi
 echo "[OK] Mail Server aktif."
+
+echo "========================================================="
+echo "[OK] Mail Server (Postfix, Dovecot, OpenDKIM) selesai."
+echo ">>> UJI COBA:"
+echo "  systemctl is-active opendkim postfix dovecot"
+echo "  doveadm auth test user user"
+echo "  ss -tulpn | grep -E ':(25|110|143)'"
+echo ">>> JIKA ADA ERROR:"
+echo "  postfix check && doveconf -n >/dev/null"
+echo "  journalctl -u opendkim -u postfix -u dovecot -n 25 --no-pager"
+echo ">>> SCRIPT BERIKUTNYA:"
+echo "  chmod +x /root/roundcube_nginx.sh && /root/roundcube_nginx.sh"
+echo "========================================================="
