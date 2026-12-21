@@ -73,3 +73,22 @@ nft -c -f /etc/nftables.conf
 systemctl enable --now nftables
 systemctl restart nftables
 echo "[OK] SSH & nftables aktif."
+
+echo ""
+echo "========================================================="
+echo "[OK] Konfigurasi SSH Hardening & nftables selesai."
+echo "========================================================="
+echo ">>> PERINTAH UJI COBA AKHIR (CEK 12 LAYANAN):"
+echo "  systemctl is-active named slapd nslcd opendkim postfix dovecot mariadb php8.4-fpm nginx smbd ssh nftables"
+echo "  nft list ruleset"
+echo "  ss -tulpn"
+echo ""
+echo ">>> JIKA ADA ERROR (DIAGNOSTIK):"
+echo "  sshd -t"
+echo "  nft -c -f /etc/nftables.conf"
+echo "  journalctl -u ssh -u nftables -n 25 --no-pager"
+echo ""
+echo ">>> TAHAP BERIKUTNYA (UJI COBA DARI WINDOWS HOST):"
+echo "  1. Pastikan IP klien Windows Host diset ke 172.16.2.100/24 (DNS: 10.2.20.10)"
+echo "  2. Uji ping, nslookup, https://webmail.daffamedia.id, Samba, & SSH"
+echo "========================================================="
