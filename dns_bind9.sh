@@ -177,3 +177,23 @@ systemctl restart named
 echo "=== Verifikasi DNS ==="
 dig @"${IP_SRV}" webmail.daffamedia.id +short
 dig @"${IP_SRV}" -x "${IP_SRV}" +short
+
+echo ""
+echo "========================================================="
+echo "[OK] Konfigurasi DNS Server (BIND9 Split-Horizon) selesai."
+echo "========================================================="
+echo ">>> PERINTAH UJI COBA:"
+echo "  systemctl is-active named"
+echo "  dig @127.0.0.1 srv.daffamedia.id +short"
+echo "  dig @127.0.0.1 mail.daffamedia.id +short"
+echo "  dig @127.0.0.1 -x 10.2.20.10 +short"
+echo ""
+echo ">>> JIKA ADA ERROR (DIAGNOSTIK):"
+echo "  named-checkconf"
+echo "  named-checkzone daffamedia.id /etc/bind/db.daffamedia.internal"
+echo "  journalctl -u named -n 25 --no-pager"
+echo "  lsattr /etc/resolv.conf   # pastikan terkunci (i) jika tertimpa DHCP"
+echo ""
+echo ">>> PERINTAH EKSEKUSI SCRIPT BERIKUTNYA:"
+echo "  chmod +x /etc/openldap.sh && /etc/openldap.sh"
+echo "========================================================="
