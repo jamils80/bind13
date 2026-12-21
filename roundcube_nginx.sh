@@ -111,3 +111,22 @@ systemctl enable --now "${PHP_SVC}" nginx
 systemctl restart "${PHP_SVC}" nginx
 
 curl -k -s -L -o /dev/null -w "HTTP Status: %{http_code}\n" "https://127.0.0.1/" -H "Host: ${WEBMAIL_HOST}"
+
+echo ""
+echo "========================================================="
+echo "[OK] Konfigurasi Roundcube, Nginx, PHP-FPM & MariaDB selesai."
+echo "========================================================="
+echo ">>> PERINTAH UJI COBA:"
+echo "  systemctl is-active mariadb php8.4-fpm nginx"
+echo "  curl -Ik https://webmail.daffamedia.id | head -n 10"
+echo "  mysql -e 'SHOW DATABASES;' | grep roundcube"
+echo ""
+echo ">>> JIKA ADA ERROR (DIAGNOSTIK):"
+echo "  nginx -t"
+echo "  tail -n 25 /var/log/nginx/error.log"
+echo "  tail -n 25 /var/log/roundcube/errors.log"
+echo "  journalctl -u php8.4-fpm -u mariadb -n 20 --no-pager"
+echo ""
+echo ">>> PERINTAH EKSEKUSI SCRIPT BERIKUTNYA:"
+echo "  chmod +x /etc/samba.sh && /etc/samba.sh"
+echo "========================================================="
