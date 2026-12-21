@@ -1,0 +1,191 @@
+======================================================================
+
+   RANGKUMAN PERINTAH UJI COBA 12 LAYANAN LKS DEBIAN 13
+
+   Domain : daffamedia.id
+
+   Server : 10.2.20.10 (Alias Windows: 172.16.2.1)
+
+======================================================================
+
+Cara buka langsung di terminal Debian:
+
+  curl -s <URL_RAW_GITHUB_ATAU_S_ID> | less
+
+  atau
+
+  curl -s <URL_RAW_GITHUB_ATAU_S_ID>
+
+======================================================================
+
+
+
+[1] JARINGAN & KONEKTIVITAS DASAR (ens34 & Windows Host)
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  ip -br a show ens34
+
+  # Pastikan muncul 10.2.20.10/24 dan 172.16.2.1/24
+
+
+
+Di CMD Windows (Run as Administrator):
+
+  route add 10.2.20.0 mask 255.255.255.0 172.16.2.1
+
+  ping -n 4 10.2.20.10
+
+
+
+
+
+[2] DNS SERVER (BIND9)
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  systemctl is-active named
+
+  dig @127.0.0.1 srv.daffamedia.id +short
+
+  dig @127.0.0.1 webmail.daffamedia.id +short
+
+  dig @127.0.0.1 -x 10.2.20.10 +short
+
+
+
+Di CMD Windows:
+
+  nslookup 10.2.20.10 10.2.20.10
+
+  nslookup srv.daffamedia.id 10.2.20.10
+
+  nslookup webmail.daffamedia.id 10.2.20.10
+
+
+
+
+
+[3] OPENLDAP & NSLCD (NSS/PAM)
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  systemctl is-active slapd nslcd
+
+  getent passwd user user1
+
+  ldapsearch -x -b 'dc=daffamedia,dc=id' '(objectClass=inetOrgPerson)' uid mail
+
+
+
+
+
+[4] MAIL SERVER (POSTFIX, DOVECOT & OPENDKIM)
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  systemctl is-active opendkim postfix dovecot
+
+  mailq
+
+  ls -la /home/user/Maildir/new /home/user1/Maildir/new
+
+  tail -n 20 /var/log/mail.log
+
+
+
+Cek port lokal (25, 110, 143):
+
+  ss -tulpn | grep -E ':25|:110|:143'
+
+
+
+
+
+[5] WEBMAIL ROUNDCUBE & NGINX (HTTPS / SSL CA)
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  systemctl is-active nginx php8.4-fpm mariadb
+
+  nginx -t
+
+  curl -Ik https://webmail.daffamedia.id
+
+  # Jika apache2 ikut terinstal dari dependensi Roundcube:
+
+  systemctl is-active apache2   # harus inactive
+
+
+
+Di Browser Windows:
+
+  https://webmail.daffamedia.id
+
+  - Login sebagai: user  (pass: user)
+
+  - Kirim email ke: user1@daffamedia.id
+
+  - Logout -> Login sebagai: user1 (pass: user1) -> Cek Inbox
+
+
+
+
+
+[6] SAMBA FILE SHARING
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  systemctl is-active smbd nmbd
+
+  testparm -s
+
+
+
+Di Windows (Win + R):
+
+  \\10.2.20.10\public     (akses tanpa password)
+
+  \\10.2.20.10\private    (login dengan user / user1)
+
+
+
+
+
+[7] SSH REMOTE & FIREWALL (NFTABLES)
+
+----------------------------------------------------------------------
+
+Di Debian:
+
+  systemctl is-active ssh nftables
+
+  nft list ruleset | grep -E '22|25|53|80|110|143|443|445'
+
+
+
+Di CMD/PowerShell Windows:
+
+  ssh user@10.2.20.10
+
+  # Uji cepat port dari PowerShell:
+
+  foreach ($p in 22,25,53,80,110,143,443,445) {
+
+    "$p : $((Test-NetConnection 10.2.20.10 -Port $p -WarningAction SilentlyContinue).TcpTestSucceeded)"
+
+  }
+
+======================================================================
