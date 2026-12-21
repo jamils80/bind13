@@ -62,3 +62,22 @@ EOF
 testparm -s >/dev/null
 systemctl enable --now smbd
 systemctl restart smbd
+
+echo ""
+echo "========================================================="
+echo "[OK] Konfigurasi File Sharing (Samba) selesai."
+echo "========================================================="
+echo ">>> PERINTAH UJI COBA:"
+echo "  systemctl is-active smbd"
+echo "  smbclient -L //127.0.0.1 -N"
+echo "  smbclient //127.0.0.1/private -U user%user -c 'ls'"
+echo ""
+echo ">>> JIKA ADA ERROR (DIAGNOSTIK):"
+echo "  testparm -s"
+echo "  pdbedit -L -v"
+echo "  ls -ld /srv/samba/public /srv/samba/private"
+echo "  journalctl -u smbd -n 25 --no-pager"
+echo ""
+echo ">>> PERINTAH EKSEKUSI SCRIPT BERIKUTNYA:"
+echo "  chmod +x /etc/ssh_nftables.sh && /etc/ssh_nftables.sh"
+echo "========================================================="
